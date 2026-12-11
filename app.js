@@ -10,9 +10,9 @@ const won=n=>(n<0?"-":"")+Math.abs(Math.round(n)).toLocaleString("ko-KR")+"원";
 const pad=n=>String(n).padStart(2,"0");
 const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
 const DOW=["일","월","화","수","목","금","토"];
-const DEFAULTS={cards:["토스","카카오페이","하나"],categories:["식비","교통","의료","선물","쇼핑"],incomeCategories:["급여","용돈","기타"],people:[],fields:[]};
+const DEFAULTS={cards:["토스","카카오페이","하나"],categories:["식당","카페·디저트","장보기","배달","대중교통","택시","장거리","의류","생활·잡화","전자·디지털","게임","여가","의료","선물","서류발급","기타"],incomeCategories:["급여","용돈","기타"],people:[],fields:[]};
 
-const S={user:null,settings:{...DEFAULTS},exp:[],month:todayStr().slice(0,7),tab:"list",f:{cards:new Set(),cats:new Set(),people:new Set(),q:""},showSav:false,onlyRev:false,reviewShown:false,reviewMode:false};
+const S={user:null,settings:{...DEFAULTS},exp:[],month:todayStr().slice(0,7),tab:"list",f:{cards:new Set(),cats:new Set(),people:new Set(),needs:new Set(),q:""},showSav:false,onlyRev:false,reviewShown:false,reviewMode:false};
 let db,uid,unsubE,unsubS;
 
 if(!firebaseConfig.apiKey){document.body.innerHTML='<div class="center"><h1>설정 필요</h1><p class="muted">firebase-config.js 에 Firebase 설정을 넣어 주세요.</p></div>';throw new Error("no config")}
@@ -47,6 +47,7 @@ function visible(e){
   if(S.onlyRev&&!needsRev(e))return false;
   if(f.cards.size&&!f.cards.has(e.card))return false;
   if(f.cats.size&&!f.cats.has(e.category))return false;
+  if(f.needs.size&&!f.needs.has(e.need||"미정"))return false;
   if(f.people.size&&!(e.with||[]).some(p=>f.people.has(p)))return false;
   if(f.q){const t=(e.memo||"")+" "+(e.title||"")+" "+Object.values(e.extra||{}).join(" ");if(!t.toLowerCase().includes(f.q.toLowerCase()))return false}
   return true;
@@ -73,7 +74,7 @@ function chips(label,arr,set,key){
 function renderFilters(){
   const box=$("#filters");
   if(S.tab==="set"||S.tab==="settle"){box.innerHTML="";return}
-  box.innerHTML=chips("카드",S.settings.cards,S.f.cards,"cards")+chips("항목",[...S.settings.categories,...S.settings.incomeCategories.filter(x=>!S.settings.categories.includes(x))],S.f.cats,"cats")+chips("누구와",S.settings.people,S.f.people,"people")+
+  box.innerHTML=chips("카드",S.settings.cards,S.f.cards,"cards")+chips("항목",[...S.settings.categories,...S.settings.incomeCategories.filter(x=>!S.settings.categories.includes(x))],S.f.cats,"cats")+chips("필요도",["필수","선택","미정"],S.f.needs,"needs")+chips("누구와",S.settings.people,S.f.people,"people")+
    `<div class="chips"><span class="chip lbl">표시</span><button class="chip ${S.showSav?"on":""}" id="tsv">적금 보기</button><button class="chip ${S.onlyRev?"on":""}" id="trv">확인 필요만</button></div>`+`<input id="q" placeholder="메모 검색" value="${esc(S.f.q)}">`;
   box.querySelectorAll(".chip[data-k]").forEach(b=>b.onclick=()=>{const s=S.f[b.dataset.k];s.has(b.dataset.v)?s.delete(b.dataset.v):s.add(b.dataset.v);render()});
   $("#tsv").onclick=()=>{S.showSav=!S.showSav;render()};
@@ -102,7 +103,7 @@ function renderList(L){
   }).join("");
   document.querySelectorAll(".item").forEach(el=>el.onclick=()=>openSheet(S.exp.find(x=>x.id===el.dataset.id)));
 }
-function group(L,key){const m={};L.forEach(e=>{const k=e[key]||"기타";m[k]=(m[k]||0)+net(e)});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
+function group(L,key,fb="기타"){const m={};L.forEach(e=>{const k=e[key]||fb;m[k]=(m[k]||0)+net(e)});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
 function group2(L){const m={};L.forEach(e=>{const k=e.category||"기타";m[k]=(m[k]||0)+inc(e)});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
 function renderStats(L0){
   const Lin=L0.filter(isInc),L=L0.filter(e=>!isInc(e)&&!isSav(e));
@@ -110,7 +111,7 @@ function renderStats(L0){
   const tot=L.reduce((a,e)=>a+net(e),0)||1;
   const block=(title,rows)=>{const mx=Math.max(...rows.map(r=>r[1]),1);return `<div class="card"><h4>${title}</h4>${rows.map(([k,v])=>`<div style="margin-bottom:10px"><div class="kv" style="padding:0"><span>${esc(k)}</span><b>${won(v)} <span class="muted">${Math.round(v/tot*100)}%</span></b></div><div class="bar" style="width:${Math.max(2,v/mx*100)}%"></div></div>`).join("")}</div>`};
   const days=new Set(L.map(e=>e.date)).size||1;
-  $("#view").innerHTML=`<div class="card"><div class="kv"><span>합계</span><b>${won(tot)}</b></div><div class="kv"><span>쓴 날 하루 평균</span><b>${won(tot/days)}</b></div><div class="kv"><span>건수</span><b>${L.length}건</b></div></div>`+block("항목별",group(L,"category"))+block("카드별",group(L,"card"))+(Lin.length?`<div class="card"><h4>들어온 돈</h4>${group2(Lin).map(([k,v])=>`<div class="kv"><span>${esc(k)}</span><b style="color:var(--ok)">+${won(v)}</b></div>`).join("")}</div>`:"");
+  $("#view").innerHTML=`<div class="card"><div class="kv"><span>합계</span><b>${won(tot)}</b></div><div class="kv"><span>쓴 날 하루 평균</span><b>${won(tot/days)}</b></div><div class="kv"><span>건수</span><b>${L.length}건</b></div></div>`+block("항목별",group(L,"category"))+block("필요도별",group(L,"need","미정"))+block("카드별",group(L,"card"))+(Lin.length?`<div class="card"><h4>들어온 돈</h4>${group2(Lin).map(([k,v])=>`<div class="kv"><span>${esc(k)}</span><b style="color:var(--ok)">+${won(v)}</b></div>`).join("")}</div>`:"");
 }
 function renderSettle(){
   const open=S.exp.filter(e=>pend(e)>0);
@@ -173,6 +174,7 @@ function drawSheet(){
   <div class="f"><label>${I?"누구에게서 / 무엇 (선택)":"어디서 / 무엇 (선택)"}</label><input id="ft" value="${esc(d.title)}" placeholder="예: 치킨집"></div>
   ${I?"":`<div class="f"><label>카드</label>${sel("fc",st.cards,d.card)}</div>`}
   ${V?"":`<div class="f"><label>항목</label>${sel("fk",I?st.incomeCategories:st.categories,d.category)}</div>`}
+  ${I||V?"":`<div class="f"><label>필요도</label><div class="chips">${["필수","선택"].map(n=>`<button class="chip ${d.need===n?"on":""}" data-need="${n}">${n}</button>`).join("")}</div></div>`}
   ${I||V?"":`<div class="f"><label>누구와</label><div class="chips" style="flex-wrap:wrap">${people.map(p=>`<button class="chip ${d.with.includes(p)?"on":""}" data-p="${esc(p)}">${esc(p)}</button>`).join("")}</div><div class="row" style="margin-top:8px"><input id="np" placeholder="새 사람 이름"><button class="ghost" id="addp">추가</button></div></div>`}
   <div class="f"><label>메모</label><textarea id="fm" rows="2">${esc(d.memo)}</textarea></div>
   ${st.fields.map(k=>`<div class="f"><label>${esc(k)}</label><input data-x="${esc(k)}" value="${esc(d.extra?.[k]||"")}"></div>`).join("")}
@@ -189,6 +191,7 @@ function drawSheet(){
   $("#tE").onclick=()=>{sync();d.type="expense";d.category="";drawSheet()};
   $("#tV").onclick=()=>{sync();d.type="saving";d.category="적금";d.with=[];d.shares=[];drawSheet()};
   $("#tI").onclick=()=>{sync();d.type="income";d.category="";d.card="";d.with=[];d.shares=[];drawSheet()};
+  document.querySelectorAll("[data-need]").forEach(b=>b.onclick=()=>{sync();d.need=d.need===b.dataset.need?"":b.dataset.need;drawSheet()});
   document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{sync();const p=b.dataset.p;d.with=d.with.includes(p)?d.with.filter(x=>x!==p):[...d.with,p];drawSheet()});
   if($("#addp"))$("#addp").onclick=async()=>{sync();const v=$("#np").value.trim();if(!v)return;if(!d.with.includes(v))d.with.push(v);if(!st.people.includes(v))await setDoc(doc(db,"users",uid,"meta","settings"),{...st,people:[...st.people,v]});drawSheet()};
   if($("#adds"))$("#adds").onclick=()=>{sync();d.shares.push({name:"",amount:"",received:false});drawSheet()};
@@ -202,7 +205,7 @@ function drawSheet(){
   $("#save").onclick=async()=>{sync();
     if(!d.date||!(+d.amount>0)){toast("날짜와 금액을 확인해요");return}
     const shares=(d.shares||[]).filter(s=>s.name&&+s.amount>0).map(s=>({name:s.name,amount:+s.amount,received:!!s.received,receivedDate:s.receivedDate||null}));
-    const data={type:d.type==="income"?"income":d.type==="saving"?"saving":"expense",date:d.date,amount:+d.amount,title:d.title||"",card:d.card||"",category:d.category||"",memo:d.memo||"",with:d.with||[],extra:d.extra||{},shares,source:d.source||"app",needsReview:false,reviewNote:""};
+    const data={type:d.type==="income"?"income":d.type==="saving"?"saving":"expense",date:d.date,amount:+d.amount,title:d.title||"",card:d.card||"",category:d.category||"",memo:d.memo||"",with:d.with||[],extra:d.extra||{},shares,need:d.need||"",source:d.source||"app",needsReview:false,reviewNote:""};
     if(d.id)await setDoc(doc(db,"users",uid,"expenses",d.id),data,{merge:true});
     else await addDoc(collection(db,"users",uid,"expenses"),{...data,createdAt:serverTimestamp()});
     S.month=d.date.slice(0,7);toast("저장했어요");render();if(S.reviewMode&&S.exp.some(x=>needsRev(x)&&x.id!==d.id))drawReview();else closeSheet();
