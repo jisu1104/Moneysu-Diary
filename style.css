@@ -14,8 +14,8 @@ header{padding:12px 0 4px}
 .monthbar h2{margin:0;font-size:22px}
 .ico{font-size:30px;padding:2px 14px}
 #summary{display:flex;gap:10px;margin-top:8px}
-.pill{flex:1;background:var(--card);border-radius:16px;padding:12px 14px;border:1px solid var(--line)}
-.pill b{display:block;font-size:22px}
+.pill{flex:1;min-width:0;background:var(--card);border-radius:16px;padding:10px 10px;border:1px solid var(--line)}
+.pill b{display:block;font-size:18px;white-space:nowrap}
 .pill span{font-size:13px;color:var(--mut)}
 nav{display:flex;gap:6px;margin:10px 0;position:sticky;top:0;background:var(--bg);padding:6px 0;z-index:5}
 nav button{flex:1;padding:10px 0;border-radius:12px;color:var(--mut);font-weight:600}
