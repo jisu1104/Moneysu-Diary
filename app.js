@@ -12,7 +12,7 @@ const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMon
 const DOW=["일","월","화","수","목","금","토"];
 const DEFAULTS={cards:["토스","카카오페이","하나"],categories:["식비","교통","의료","선물","쇼핑"],incomeCategories:["급여","용돈","기타"],people:[],fields:[]};
 
-const S={user:null,settings:{...DEFAULTS},exp:[],month:todayStr().slice(0,7),tab:"list",f:{cards:new Set(),cats:new Set(),people:new Set(),q:""},showSav:false};
+const S={user:null,settings:{...DEFAULTS},exp:[],month:todayStr().slice(0,7),tab:"list",f:{cards:new Set(),cats:new Set(),people:new Set(),q:""},showSav:false,onlyRev:false,reviewShown:false,reviewMode:false};
 let db,uid,unsubE,unsubS;
 
 if(!firebaseConfig.apiKey){document.body.innerHTML='<div class="center"><h1>설정 필요</h1><p class="muted">firebase-config.js 에 Firebase 설정을 넣어 주세요.</p></div>';throw new Error("no config")}
@@ -29,12 +29,13 @@ onAuthStateChanged(auth,u=>{
     else setDoc(doc(db,"users",uid,"meta","settings"),DEFAULTS);
     render();
   });
-  unsubE=onSnapshot(collection(db,"users",uid,"expenses"),s=>{S.exp=s.docs.map(d=>({id:d.id,...d.data()}));render()});
+  unsubE=onSnapshot(collection(db,"users",uid,"expenses"),s=>{S.exp=s.docs.map(d=>({id:d.id,...d.data()}));render();if(!S.reviewShown&&S.exp.some(needsRev)){S.reviewShown=true;openReview()}else if(S.reviewMode&&!$("#sheet").classList.contains("hidden")&&$("#sheetbox").dataset.m==="review")drawReview()});
 });
 
 // ---- calc
 const recv=e=>(isInc(e)||isSav(e))?0:(e.shares||[]).filter(x=>x.received).reduce((a,x)=>a+(+x.amount||0),0);
 const pend=e=>(isInc(e)||isSav(e))?0:(e.shares||[]).filter(x=>!x.received).reduce((a,x)=>a+(+x.amount||0),0);
+const needsRev=e=>!!e.needsReview;
 const isInc=e=>e.type==="income";
 const isSav=e=>e.type==="saving";
 const sav=e=>isSav(e)?(+e.amount||0):0;
@@ -43,6 +44,7 @@ const inc=e=>isInc(e)?(+e.amount||0):0;
 function visible(e){
   const f=S.f;
   if(isSav(e)&&!S.showSav)return false;
+  if(S.onlyRev&&!needsRev(e))return false;
   if(f.cards.size&&!f.cards.has(e.card))return false;
   if(f.cats.size&&!f.cats.has(e.category))return false;
   if(f.people.size&&!(e.with||[]).some(p=>f.people.has(p)))return false;
@@ -61,6 +63,8 @@ function render(){
   document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.tab));
   renderFilters();
   ({list:renderList,stats:renderStats,settle:renderSettle,set:renderSet})[S.tab](L);
+  const nr=S.exp.filter(needsRev).length;
+  if(S.tab==="list"&&nr){$("#view").insertAdjacentHTML("afterbegin",`<button class="card" id="revBanner" style="width:100%;text-align:left;border-color:#f0c27a;background:#fff6e5"><b>확인이 필요한 내역 ${nr}건</b><br><span class="muted">눌러서 하나씩 확인해요 ›</span></button>`);$("#revBanner").onclick=openReview}
 }
 function chips(label,arr,set,key){
   if(!arr.length)return"";
@@ -70,12 +74,16 @@ function renderFilters(){
   const box=$("#filters");
   if(S.tab==="set"||S.tab==="settle"){box.innerHTML="";return}
   box.innerHTML=chips("카드",S.settings.cards,S.f.cards,"cards")+chips("항목",[...S.settings.categories,...S.settings.incomeCategories.filter(x=>!S.settings.categories.includes(x))],S.f.cats,"cats")+chips("누구와",S.settings.people,S.f.people,"people")+
-   `<div class="chips"><span class="chip lbl">표시</span><button class="chip ${S.showSav?"on":""}" id="tsv">적금 보기</button></div>`+`<input id="q" placeholder="메모 검색" value="${esc(S.f.q)}">`;
+   `<div class="chips"><span class="chip lbl">표시</span><button class="chip ${S.showSav?"on":""}" id="tsv">적금 보기</button><button class="chip ${S.onlyRev?"on":""}" id="trv">확인 필요만</button></div>`+`<input id="q" placeholder="메모 검색" value="${esc(S.f.q)}">`;
   box.querySelectorAll(".chip[data-k]").forEach(b=>b.onclick=()=>{const s=S.f[b.dataset.k];s.has(b.dataset.v)?s.delete(b.dataset.v):s.add(b.dataset.v);render()});
   $("#tsv").onclick=()=>{S.showSav=!S.showSav;render()};
+  $("#trv").onclick=()=>{S.onlyRev=!S.onlyRev;render()};
   $("#q").oninput=ev=>{S.f.q=ev.target.value;clearTimeout(window._qt);window._qt=setTimeout(()=>{render();const q=$("#q");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)};
 }
 function itemHTML(e){
+  const h=itemHTML0(e);return needsRev(e)?h.replace('<div class="t">','<div class="t"><span class="badge" style="margin:0 6px 0 0">확인 필요</span>'):h;
+}
+function itemHTML0(e){
   if(isSav(e)){return `<div class="item" data-id="${e.id}"><div class="l"><div class="t">${esc(e.title||"적금")}<span class="badge" style="background:#dde8fb;color:#3b6fd6">적금</span></div><div class="s">${[e.card,e.memo].filter(Boolean).map(esc).join(" · ")}</div></div><div class="r"><b style="color:#3b6fd6">${won(e.amount)}</b></div></div>`}
   if(isInc(e)){const sub=[e.category,e.memo].filter(Boolean).map(esc).join(" · ");
     return `<div class="item" data-id="${e.id}"><div class="l"><div class="t">${esc(e.title||e.category||"입금")}<span class="badge ok">입금</span></div><div class="s">${sub}</div></div><div class="r"><b style="color:var(--ok)">+${won(e.amount)}</b></div></div>`}
@@ -135,11 +143,22 @@ function renderSet(){
   };
 }
 
+// ---- review
+function openReview(){S.reviewMode=true;drawReview();$("#sheet").classList.remove("hidden")}
+function drawReview(){
+  const L=S.exp.filter(needsRev).sort((a,b)=>a.date.localeCompare(b.date));
+  const box=$("#sheetbox");box.dataset.m="review";
+  if(!L.length){S.reviewMode=false;box.innerHTML='<h3>다 확인했어요 🎉</h3><button class="primary" id="rvClose" style="width:100%">닫기</button>';$("#rvClose").onclick=closeSheet;return}
+  box.innerHTML=`<h3>확인이 필요한 내역 ${L.length}건</h3><p class="muted" style="margin-top:-6px">에이전트가 확신하지 못해서 표시했어요. 고치거나 "맞아요"를 눌러 주세요.</p>`+L.map(e=>`<div class="card"><div class="kv" style="padding:0"><b>${esc(e.title||e.category||"")}</b><b>${isInc(e)?"+":""}${won(e.amount)}</b></div><div class="muted">${e.date.slice(5).replace("-","/")} · ${esc(e.card||"")} · ${esc(e.category||"항목 없음")}${isSav(e)?" · 적금":""}</div><div style="margin:6px 0;color:var(--warn)">${esc(e.reviewNote||"확인이 필요해요")}</div><div class="row"><button class="ghost" data-fix="${e.id}" style="flex:1">고치기</button><button class="primary" data-ok="${e.id}" style="flex:1;padding:10px">맞아요</button></div></div>`).join("")+'<button class="ghost" id="rvClose" style="width:100%">나중에 할게요</button>';
+  box.querySelectorAll("[data-fix]").forEach(b=>b.onclick=()=>openSheet(S.exp.find(x=>x.id===b.dataset.fix)));
+  box.querySelectorAll("[data-ok]").forEach(b=>b.onclick=async()=>{await setDoc(doc(db,"users",uid,"expenses",b.dataset.ok),{needsReview:false,reviewNote:""},{merge:true})});
+  $("#rvClose").onclick=()=>{S.reviewMode=false;closeSheet()};
+}
 // ---- sheet
 let draft;
 function sel(id,arr,val){return `<select id="${id}"><option value="">선택</option>${arr.map(x=>`<option ${x===val?"selected":""}>${esc(x)}</option>`).join("")}${val&&!arr.includes(val)?`<option selected>${esc(val)}</option>`:""}</select>`}
 function openSheet(e){
-  draft=e?JSON.parse(JSON.stringify(e)):{type:"expense",date:todayStr(),amount:"",card:S.settings.cards[0]||"",category:"",title:"",memo:"",with:[],extra:{},shares:[]};
+  $("#sheetbox").dataset.m="edit";draft=e?JSON.parse(JSON.stringify(e)):{type:"expense",date:todayStr(),amount:"",card:S.settings.cards[0]||"",category:"",title:"",memo:"",with:[],extra:{},shares:[]};
   drawSheet();$("#sheet").classList.remove("hidden");
 }
 function drawSheet(){
@@ -147,6 +166,7 @@ function drawSheet(){
   const people=[...new Set([...st.people,...(d.with||[])])];
   const I=d.type==="income",V=d.type==="saving";
   $("#sheetbox").innerHTML=`<h3>${d.id?"내역 고치기":"내역 추가"}</h3>
+  ${d.needsReview?`<div class="card" style="background:#fff6e5;border-color:#f0c27a"><b>확인 필요</b><div>${esc(d.reviewNote||"")}</div><button class="ghost" id="okRev" style="margin-top:8px">이대로 맞아요</button></div>`:""}
   <div class="chips" style="margin-bottom:12px"><button class="chip ${I||V?"":"on"}" id="tE">지출</button><button class="chip ${I?"on":""}" id="tI">입금</button><button class="chip ${V?"on":""}" id="tV">적금</button></div>
   <div class="f"><label>날짜</label><input type="date" id="fd" value="${d.date}"></div>
   <div class="f"><label>${I?"금액":"금액 (결제한 총액)"}</label><input type="number" inputmode="numeric" id="fa" value="${d.amount}" placeholder="0"></div>
@@ -176,18 +196,19 @@ function drawSheet(){
     const each=Math.round(tot/n);const old=Object.fromEntries(d.shares.map(s=>[s.name,s]));
     d.shares=others.map(p=>({name:p,amount:each,received:!!old[p]?.received,receivedDate:old[p]?.receivedDate||null}));drawSheet();toast(`1인당 ${won(each)} (나 포함 ${n}명)`)};
   document.querySelectorAll("[data-sx]").forEach(b=>b.onclick=()=>{sync();d.shares.splice(+b.dataset.sx,1);drawSheet()});
-  $("#cancel").onclick=closeSheet;
+  $("#cancel").onclick=()=>{S.reviewMode&&S.exp.some(needsRev)?drawReview():closeSheet()};
+  if($("#okRev"))$("#okRev").onclick=async()=>{await setDoc(doc(db,"users",uid,"expenses",d.id),{needsReview:false,reviewNote:""},{merge:true});S.reviewMode&&S.exp.some(x=>needsRev(x)&&x.id!==d.id)?drawReview():closeSheet()};
   if($("#del"))$("#del").onclick=async()=>{if(confirm("이 내역을 삭제할까요?")){await deleteDoc(doc(db,"users",uid,"expenses",d.id));closeSheet();toast("삭제했어요")}};
   $("#save").onclick=async()=>{sync();
     if(!d.date||!(+d.amount>0)){toast("날짜와 금액을 확인해요");return}
     const shares=(d.shares||[]).filter(s=>s.name&&+s.amount>0).map(s=>({name:s.name,amount:+s.amount,received:!!s.received,receivedDate:s.receivedDate||null}));
-    const data={type:d.type==="income"?"income":d.type==="saving"?"saving":"expense",date:d.date,amount:+d.amount,title:d.title||"",card:d.card||"",category:d.category||"",memo:d.memo||"",with:d.with||[],extra:d.extra||{},shares,source:d.source||"app"};
+    const data={type:d.type==="income"?"income":d.type==="saving"?"saving":"expense",date:d.date,amount:+d.amount,title:d.title||"",card:d.card||"",category:d.category||"",memo:d.memo||"",with:d.with||[],extra:d.extra||{},shares,source:d.source||"app",needsReview:false,reviewNote:""};
     if(d.id)await setDoc(doc(db,"users",uid,"expenses",d.id),data,{merge:true});
     else await addDoc(collection(db,"users",uid,"expenses"),{...data,createdAt:serverTimestamp()});
-    S.month=d.date.slice(0,7);closeSheet();toast("저장했어요");render();
+    S.month=d.date.slice(0,7);toast("저장했어요");render();if(S.reviewMode&&S.exp.some(x=>needsRev(x)&&x.id!==d.id))drawReview();else closeSheet();
   };
 }
-function closeSheet(){$("#sheet").classList.add("hidden")}
+function closeSheet(){S.reviewMode=false;$("#sheet").classList.add("hidden")}
 $("#sheet").onclick=ev=>{if(ev.target.id==="sheet")closeSheet()};
 $("#fab").onclick=()=>openSheet();
 $("#prev").onclick=()=>shift(-1);$("#next").onclick=()=>shift(1);
