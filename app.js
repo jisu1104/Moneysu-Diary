@@ -1,0 +1,180 @@
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {initializeFirestore,persistentLocalCache,collection,doc,onSnapshot,addDoc,setDoc,deleteDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {firebaseConfig} from "./firebase-config.js";
+
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const won=n=>(n<0?"-":"")+Math.abs(Math.round(n)).toLocaleString("ko-KR")+"원";
+const pad=n=>String(n).padStart(2,"0");
+const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const DOW=["일","월","화","수","목","금","토"];
+const DEFAULTS={cards:["토스","카카오페이","하나"],categories:["식비","교통","의료","선물","쇼핑"],people:[],fields:[]};
+
+const S={user:null,settings:{...DEFAULTS},exp:[],month:todayStr().slice(0,7),tab:"list",f:{cards:new Set(),cats:new Set(),people:new Set(),q:""}};
+let db,uid,unsubE,unsubS;
+
+if(!firebaseConfig.apiKey){document.body.innerHTML='<div class="center"><h1>설정 필요</h1><p class="muted">firebase-config.js 에 Firebase 설정을 넣어 주세요.</p></div>';throw new Error("no config")}
+const app=initializeApp(firebaseConfig);
+const auth=getAuth(app);
+db=initializeFirestore(app,{localCache:persistentLocalCache()});
+
+$("#btnLogin").onclick=async()=>{try{await signInWithPopup(auth,new GoogleAuthProvider())}catch(e){$("#loginMsg").textContent="로그인이 안 됐어요: "+(e.code||e.message)}};
+onAuthStateChanged(auth,u=>{
+  if(!u){S.user=null;unsubE&&unsubE();unsubS&&unsubS();$("#app").classList.add("hidden");$("#login").classList.remove("hidden");return}
+  S.user=u;uid=u.uid;$("#login").classList.add("hidden");$("#app").classList.remove("hidden");
+  unsubS=onSnapshot(doc(db,"users",uid,"meta","settings"),s=>{
+    if(s.exists()){const d=s.data();S.settings={cards:d.cards||DEFAULTS.cards,categories:d.categories||DEFAULTS.categories,people:d.people||[],fields:d.fields||[]}}
+    else setDoc(doc(db,"users",uid,"meta","settings"),DEFAULTS);
+    render();
+  });
+  unsubE=onSnapshot(collection(db,"users",uid,"expenses"),s=>{S.exp=s.docs.map(d=>({id:d.id,...d.data()}));render()});
+});
+
+// ---- calc
+const recv=e=>(e.shares||[]).filter(x=>x.received).reduce((a,x)=>a+(+x.amount||0),0);
+const pend=e=>(e.shares||[]).filter(x=>!x.received).reduce((a,x)=>a+(+x.amount||0),0);
+const net=e=>(+e.amount||0)-recv(e);
+function visible(e){
+  const f=S.f;
+  if(f.cards.size&&!f.cards.has(e.card))return false;
+  if(f.cats.size&&!f.cats.has(e.category))return false;
+  if(f.people.size&&!(e.with||[]).some(p=>f.people.has(p)))return false;
+  if(f.q){const t=(e.memo||"")+" "+(e.title||"")+" "+Object.values(e.extra||{}).join(" ");if(!t.toLowerCase().includes(f.q.toLowerCase()))return false}
+  return true;
+}
+const monthList=()=>S.exp.filter(e=>(e.date||"").startsWith(S.month)&&visible(e)).sort((a,b)=>b.date.localeCompare(a.date)||(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
+
+// ---- render
+function render(){
+  if(!S.user)return;
+  const [y,m]=S.month.split("-");$("#monthTitle").textContent=`${y}년 ${+m}월`;
+  const L=monthList();const tot=L.reduce((a,e)=>a+net(e),0);
+  const allPend=S.exp.reduce((a,e)=>a+pend(e),0);
+  $("#summary").innerHTML=`<div class="pill"><span>이번 달 쓴 돈</span><b>${won(tot)}</b></div><div class="pill"><span>받을 돈</span><b>${won(allPend)}</b></div>`;
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.tab));
+  renderFilters();
+  ({list:renderList,stats:renderStats,settle:renderSettle,set:renderSet})[S.tab](L);
+}
+function chips(label,arr,set,key){
+  if(!arr.length)return"";
+  return `<div class="chips"><span class="chip lbl">${label}</span>${arr.map(x=>`<button class="chip ${set.has(x)?"on":""}" data-k="${key}" data-v="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+}
+function renderFilters(){
+  const box=$("#filters");
+  if(S.tab==="set"||S.tab==="settle"){box.innerHTML="";return}
+  box.innerHTML=chips("카드",S.settings.cards,S.f.cards,"cards")+chips("항목",S.settings.categories,S.f.cats,"cats")+chips("누구와",S.settings.people,S.f.people,"people")+
+   `<input id="q" placeholder="메모 검색" value="${esc(S.f.q)}">`;
+  box.querySelectorAll(".chip[data-k]").forEach(b=>b.onclick=()=>{const s=S.f[b.dataset.k];s.has(b.dataset.v)?s.delete(b.dataset.v):s.add(b.dataset.v);render()});
+  $("#q").oninput=ev=>{S.f.q=ev.target.value;clearTimeout(window._qt);window._qt=setTimeout(()=>{render();const q=$("#q");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)};
+}
+function itemHTML(e){
+  const r=recv(e),p=pend(e);
+  const badge=(e.shares||[]).length?(p>0?`<span class="badge">정산 ${won(p)} 남음</span>`:`<span class="badge ok">정산 완료</span>`):"";
+  const sub=[e.card,(e.with||[]).length?"👥 "+e.with.join(", "):"",e.memo].filter(Boolean).map(esc).join(" · ");
+  return `<div class="item" data-id="${e.id}"><div class="l"><div class="t">${esc(e.title||e.category||"기타")}${e.title&&e.category?` <span class="muted">${esc(e.category)}</span>`:""}${badge}</div><div class="s">${sub}</div></div>
+  <div class="r"><b>${won(net(e))}</b>${r>0?`<small>결제 ${won(e.amount)}</small>`:""}</div></div>`;
+}
+function renderList(L){
+  if(!L.length){$("#view").innerHTML='<div class="empty">내역이 없어요.<br>＋ 를 눌러 추가해요.</div>';return}
+  const g={};L.forEach(e=>(g[e.date]??=[]).push(e));
+  $("#view").innerHTML=Object.keys(g).sort().reverse().map(d=>{
+    const dt=new Date(d+"T00:00:00");const sum=g[d].reduce((a,e)=>a+net(e),0);
+    return `<div class="day"><span>${+d.slice(5,7)}월 ${+d.slice(8)}일 (${DOW[dt.getDay()]})</span><b>${won(sum)}</b></div>`+g[d].map(itemHTML).join("");
+  }).join("");
+  document.querySelectorAll(".item").forEach(el=>el.onclick=()=>openSheet(S.exp.find(x=>x.id===el.dataset.id)));
+}
+function group(L,key){const m={};L.forEach(e=>{const k=e[key]||"기타";m[k]=(m[k]||0)+net(e)});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
+function renderStats(L){
+  if(!L.length){$("#view").innerHTML='<div class="empty">이 달 데이터가 없어요.</div>';return}
+  const tot=L.reduce((a,e)=>a+net(e),0)||1;
+  const block=(title,rows)=>{const mx=Math.max(...rows.map(r=>r[1]),1);return `<div class="card"><h4>${title}</h4>${rows.map(([k,v])=>`<div style="margin-bottom:10px"><div class="kv" style="padding:0"><span>${esc(k)}</span><b>${won(v)} <span class="muted">${Math.round(v/tot*100)}%</span></b></div><div class="bar" style="width:${Math.max(2,v/mx*100)}%"></div></div>`).join("")}</div>`};
+  const days=new Set(L.map(e=>e.date)).size;
+  $("#view").innerHTML=`<div class="card"><div class="kv"><span>합계</span><b>${won(tot)}</b></div><div class="kv"><span>쓴 날 하루 평균</span><b>${won(tot/days)}</b></div><div class="kv"><span>건수</span><b>${L.length}건</b></div></div>`+block("항목별",group(L,"category"))+block("카드별",group(L,"card"));
+}
+function renderSettle(){
+  const open=S.exp.filter(e=>pend(e)>0);
+  if(!open.length){$("#view").innerHTML='<div class="empty">받을 돈이 없어요 🎉</div>';return}
+  const by={};open.forEach(e=>(e.shares||[]).forEach((s,i)=>{if(!s.received)(by[s.name]??=[]).push({e,i,s})}));
+  $("#view").innerHTML=Object.entries(by).map(([name,rows])=>{
+    const sum=rows.reduce((a,r)=>a+(+r.s.amount||0),0);
+    return `<div class="card"><h4>${esc(name)} <span style="float:right">${won(sum)}</span></h4>`+rows.sort((a,b)=>a.e.date.localeCompare(b.e.date)).map(r=>`<div class="kv"><span>${r.e.date.slice(5).replace("-","/")} ${esc(r.e.title||r.e.category||"")}<br><span class="muted">${esc(r.e.memo||"")}</span></span><span style="text-align:right"><b>${won(r.s.amount)}</b><br><button class="chip" data-r="${r.e.id}:${r.i}">받았어요</button></span></div>`).join("")+`</div>`;
+  }).join("");
+  document.querySelectorAll("[data-r]").forEach(b=>b.onclick=async()=>{
+    const [id,i]=b.dataset.r.split(":");const e=S.exp.find(x=>x.id===id);const sh=e.shares.map((s,k)=>k==i?{...s,received:true,receivedDate:todayStr()}:s);
+    await setDoc(doc(db,"users",uid,"expenses",id),{shares:sh},{merge:true});toast("정산 완료로 바꿨어요");
+  });
+}
+function listEditor(title,key){
+  const arr=S.settings[key];
+  return `<div class="card"><h4>${title}</h4><div class="chips" style="flex-wrap:wrap">${arr.map((x,i)=>`<button class="chip" data-del="${key}:${i}">${esc(x)} ✕</button>`).join("")||'<span class="muted">없음</span>'}</div><div class="row" style="margin-top:10px"><input id="add_${key}" placeholder="추가"><button class="ghost" data-add="${key}">추가</button></div></div>`;
+}
+function renderSet(){
+  $("#view").innerHTML=listEditor("카드","cards")+listEditor("항목(분류)","categories")+listEditor("함께한 사람","people")+listEditor("추가 입력칸 (예: 장소, 목적)","fields")+
+  `<div class="card"><div class="kv"><span>${esc(S.user.email||"")}</span><button class="ghost danger" id="out">로그아웃</button></div><button class="ghost" id="csv" style="margin-top:8px">CSV로 내려받기</button></div>`;
+  const save=o=>setDoc(doc(db,"users",uid,"meta","settings"),{...S.settings,...o});
+  document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{const k=b.dataset.add,v=$("#add_"+k).value.trim();if(v&&!S.settings[k].includes(v))save({[k]:[...S.settings[k],v]})});
+  document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{const [k,i]=b.dataset.del.split(":");if(confirm(`"${S.settings[k][i]}" 을(를) 목록에서 뺄까요? (기존 내역은 그대로예요)`))save({[k]:S.settings[k].filter((_,j)=>j!=i)})});
+  $("#out").onclick=()=>signOut(auth);
+  $("#csv").onclick=()=>{
+    const rows=[["날짜","제목","금액","정산받은돈","실제지출","카드","항목","누구와","메모"],...S.exp.sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[e.date,e.title||"",e.amount,recv(e),net(e),e.card||"",e.category||"",(e.with||[]).join("/"),e.memo||""])];
+    const t="\ufeff"+rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(",")).join("\n");
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:"text/csv"}));a.download="가계부.csv";a.click();
+  };
+}
+
+// ---- sheet
+let draft;
+function sel(id,arr,val){return `<select id="${id}"><option value="">선택</option>${arr.map(x=>`<option ${x===val?"selected":""}>${esc(x)}</option>`).join("")}${val&&!arr.includes(val)?`<option selected>${esc(val)}</option>`:""}</select>`}
+function openSheet(e){
+  draft=e?JSON.parse(JSON.stringify(e)):{date:todayStr(),amount:"",card:S.settings.cards[0]||"",category:"",title:"",memo:"",with:[],extra:{},shares:[]};
+  drawSheet();$("#sheet").classList.remove("hidden");
+}
+function drawSheet(){
+  const d=draft,st=S.settings;
+  const people=[...new Set([...st.people,...(d.with||[])])];
+  $("#sheetbox").innerHTML=`<h3>${d.id?"내역 고치기":"내역 추가"}</h3>
+  <div class="f"><label>날짜</label><input type="date" id="fd" value="${d.date}"></div>
+  <div class="f"><label>금액 (결제한 총액)</label><input type="number" inputmode="numeric" id="fa" value="${d.amount}" placeholder="0"></div>
+  <div class="f"><label>어디서 / 무엇 (선택)</label><input id="ft" value="${esc(d.title)}" placeholder="예: 치킨집"></div>
+  <div class="f"><label>카드</label>${sel("fc",st.cards,d.card)}</div>
+  <div class="f"><label>항목</label>${sel("fk",st.categories,d.category)}</div>
+  <div class="f"><label>누구와</label><div class="chips" style="flex-wrap:wrap">${people.map(p=>`<button class="chip ${d.with.includes(p)?"on":""}" data-p="${esc(p)}">${esc(p)}</button>`).join("")}</div><div class="row" style="margin-top:8px"><input id="np" placeholder="새 사람 이름"><button class="ghost" id="addp">추가</button></div></div>
+  <div class="f"><label>메모</label><textarea id="fm" rows="2">${esc(d.memo)}</textarea></div>
+  ${st.fields.map(k=>`<div class="f"><label>${esc(k)}</label><input data-x="${esc(k)}" value="${esc(d.extra?.[k]||"")}"></div>`).join("")}
+  <div class="f"><label>정산 (내가 결제하고 받을 돈)</label>
+    ${(d.shares||[]).map((s,i)=>`<div class="row" style="margin-bottom:6px"><input data-sn="${i}" value="${esc(s.name)}" placeholder="이름" style="flex:1.2"><input data-sa="${i}" type="number" inputmode="numeric" value="${s.amount}" placeholder="금액" style="flex:1"><label style="white-space:nowrap"><input type="checkbox" data-sr="${i}" ${s.received?"checked":""} style="width:auto"> 받음</label><button data-sx="${i}">✕</button></div>`).join("")}
+    <div class="row"><button class="ghost" id="adds">＋ 받을 사람 추가</button><button class="ghost" id="split">N빵 나누기</button></div>
+  </div>
+  <div class="row" style="margin-top:16px"><button class="primary" id="save" style="flex:1">저장</button>${d.id?'<button class="ghost danger" id="del">삭제</button>':""}<button class="ghost" id="cancel">닫기</button></div>`;
+  const sync=()=>{d.date=$("#fd").value;d.amount=$("#fa").value;d.title=$("#ft").value.trim();d.card=$("#fc").value;d.category=$("#fk").value;d.memo=$("#fm").value.trim();
+    d.extra={};document.querySelectorAll("[data-x]").forEach(i=>{if(i.value.trim())d.extra[i.dataset.x]=i.value.trim()});
+    document.querySelectorAll("[data-sn]").forEach(i=>d.shares[+i.dataset.sn].name=i.value.trim());
+    document.querySelectorAll("[data-sa]").forEach(i=>d.shares[+i.dataset.sa].amount=i.value);
+    document.querySelectorAll("[data-sr]").forEach(i=>{const s=d.shares[+i.dataset.sr];if(i.checked&&!s.received)s.receivedDate=todayStr();s.received=i.checked})};
+  document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{sync();const p=b.dataset.p;d.with=d.with.includes(p)?d.with.filter(x=>x!==p):[...d.with,p];drawSheet()});
+  $("#addp").onclick=async()=>{sync();const v=$("#np").value.trim();if(!v)return;if(!d.with.includes(v))d.with.push(v);if(!st.people.includes(v))await setDoc(doc(db,"users",uid,"meta","settings"),{...st,people:[...st.people,v]});drawSheet()};
+  $("#adds").onclick=()=>{sync();d.shares.push({name:"",amount:"",received:false});drawSheet()};
+  $("#split").onclick=()=>{sync();const others=d.with.length?d.with:d.shares.map(s=>s.name).filter(Boolean);const n=others.length+1;const tot=+d.amount;if(!others.length||!tot){toast("금액과 '누구와'를 먼저 정해요");return}
+    const each=Math.round(tot/n);const old=Object.fromEntries(d.shares.map(s=>[s.name,s]));
+    d.shares=others.map(p=>({name:p,amount:each,received:!!old[p]?.received,receivedDate:old[p]?.receivedDate||null}));drawSheet();toast(`1인당 ${won(each)} (나 포함 ${n}명)`)};
+  document.querySelectorAll("[data-sx]").forEach(b=>b.onclick=()=>{sync();d.shares.splice(+b.dataset.sx,1);drawSheet()});
+  $("#cancel").onclick=closeSheet;
+  if($("#del"))$("#del").onclick=async()=>{if(confirm("이 내역을 삭제할까요?")){await deleteDoc(doc(db,"users",uid,"expenses",d.id));closeSheet();toast("삭제했어요")}};
+  $("#save").onclick=async()=>{sync();
+    if(!d.date||!(+d.amount>0)){toast("날짜와 금액을 확인해요");return}
+    const shares=(d.shares||[]).filter(s=>s.name&&+s.amount>0).map(s=>({name:s.name,amount:+s.amount,received:!!s.received,receivedDate:s.receivedDate||null}));
+    const data={date:d.date,amount:+d.amount,title:d.title||"",card:d.card||"",category:d.category||"",memo:d.memo||"",with:d.with||[],extra:d.extra||{},shares,source:d.source||"app"};
+    if(d.id)await setDoc(doc(db,"users",uid,"expenses",d.id),data,{merge:true});
+    else await addDoc(collection(db,"users",uid,"expenses"),{...data,createdAt:serverTimestamp()});
+    S.month=d.date.slice(0,7);closeSheet();toast("저장했어요");render();
+  };
+}
+function closeSheet(){$("#sheet").classList.add("hidden")}
+$("#sheet").onclick=ev=>{if(ev.target.id==="sheet")closeSheet()};
+$("#fab").onclick=()=>openSheet();
+$("#prev").onclick=()=>shift(-1);$("#next").onclick=()=>shift(1);
+function shift(n){const [y,m]=S.month.split("-").map(Number);const d=new Date(y,m-1+n,1);S.month=`${d.getFullYear()}-${pad(d.getMonth()+1)}`;render()}
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{S.tab=b.dataset.t;render()});
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.remove("hidden");clearTimeout(window._tt);window._tt=setTimeout(()=>e.classList.add("hidden"),2200)}

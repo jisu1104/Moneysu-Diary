@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="가계부">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#fbf7f1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>지수 가계부</title></head>
+<body>
+<div id="login" class="center hidden"><h1>지수 가계부</h1><p>구글로 로그인해요</p><button id="btnLogin" class="primary">구글로 로그인</button><p id="loginMsg" class="muted"></p></div>
+<div id="app" class="hidden">
+  <header>
+    <div class="monthbar"><button id="prev" class="ico">‹</button><h2 id="monthTitle"></h2><button id="next" class="ico">›</button></div>
+    <div id="summary"></div>
+  </header>
+  <nav id="tabs"><button data-t="list" class="on">내역</button><button data-t="stats">통계</button><button data-t="settle">정산</button><button data-t="set">설정</button></nav>
+  <section id="filters"></section>
+  <main id="view"></main>
+  <button id="fab" class="fab">＋</button>
+</div>
+<div id="sheet" class="sheet hidden"><div class="sheetbox" id="sheetbox"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="app.js"></script>
+</body></html>
