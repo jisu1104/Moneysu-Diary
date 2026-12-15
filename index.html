@@ -6,7 +6,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="가계부">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#fbf7f1">
+<meta name="theme-color" content="#f4f5f7">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
@@ -18,10 +18,10 @@
     <div class="monthbar"><button id="prev" class="ico">‹</button><h2 id="monthTitle"></h2><button id="next" class="ico">›</button></div>
     <div id="summary"></div>
   </header>
-  <nav id="tabs"><button data-t="list" class="on">내역</button><button data-t="stats">통계</button><button data-t="settle">정산</button><button data-t="set">설정</button></nav>
-  <section id="filters"></section>
+    <section id="filters"></section>
   <main id="view"></main>
-  <button id="fab" class="fab">＋</button>
+  <div id="quick"><button id="qplus" aria-label="자세히 입력">＋</button><input id="qin" placeholder="어제 치킨 3만원 토스" enterkeyhint="send" autocomplete="off"><button id="qsend" aria-label="저장">↑</button></div>
+  <nav id="tabs"><button data-t="home" class="on">홈</button><button data-t="list">내역</button><button data-t="cal">달력</button><button data-t="stats">통계</button><button data-t="set">설정</button></nav>
 </div>
 <div id="sheet" class="sheet hidden"><div class="sheetbox" id="sheetbox"></div></div>
 <div id="toast" class="toast hidden"></div>
