@@ -11,7 +11,7 @@ const won=n=>(n<0?"-":"")+Math.abs(Math.round(n)).toLocaleString("ko-KR")+"원";
 const pad=n=>String(n).padStart(2,"0");
 const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
 const DOW=["일","월","화","수","목","금","토"];
-const DEFAULTS={cards:["토스","카카오페이","하나"],categories:["식당","카페·디저트","장보기","배달","대중교통","택시","장거리","의류","생활·잡화","전자·디지털","게임","여가","의료","선물","서류발급","기타"],incomeCategories:["급여","용돈","기타"],people:[],fields:[]};
+const DEFAULTS={cards:["토스","카카오페이","하나"],categories:["식당","카페·디저트","장보기","배달","대중교통","택시","장거리","의류","생활·잡화","전자·디지털","게임","여가","의료","미용","선물","서류발급","기타"],incomeCategories:["급여","용돈","기타"],people:[],fields:[]};
 
 const S={user:null,settings:{...DEFAULTS},exp:[],month:todayStr().slice(0,7),tab:"home",sel:todayStr(),f:{cards:new Set(),cats:new Set(),people:new Set(),needs:new Set(),q:""},showSav:false,showTr:false,fOpen:false,onlyRev:false,reviewShown:false,reviewMode:false};
 let db,uid,unsubE,unsubS;
